@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.artifacts/
+.env
+.terraform/
+*.pyc
+*.pyo
+*.pyd
+jira-storage-state.json
+*.egg-info/
