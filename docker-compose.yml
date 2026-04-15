@@ -5,8 +5,17 @@ services:
       dockerfile: Dockerfile.mcp
     env_file:
       - .env
+    environment:
+      ARTIFACT_ROOT: /app/.artifacts
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./.artifacts:/app/.artifacts
 
   jira-client-app:
     build:
@@ -14,7 +23,20 @@ services:
       dockerfile: Dockerfile.client
     env_file:
       - .env
+    environment:
+      ARTIFACT_ROOT: /app/.artifacts
+      MCP_SERVER_URL: http://jira-mcp-server:8080
+      PLAYWRIGHT_STORAGE_STATE_PATH: /app/secrets/jira-storage-state.json
     depends_on:
-      - jira-mcp-server
+      jira-mcp-server:
+        condition: service_healthy
     ports:
       - "8501:8501"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - ./.artifacts:/app/.artifacts
+      - ${PLAYWRIGHT_STORAGE_STATE_PATH:-./jira-storage-state.json}:/app/secrets/jira-storage-state.json:ro

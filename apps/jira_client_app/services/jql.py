@@ -2,15 +2,25 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
 
 import httpx
 from pydantic import ValidationError
 
 from packages.shared.config import AppSettings
+from packages.shared.logging import get_logger, sanitize_for_logging
 from packages.shared.models import JqlGenerationResult
 
 ISSUE_KEY_PATTERN = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+logger = get_logger("jira_client_app.jql")
+
+
+def _safe_response_body(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except (AttributeError, ValueError):
+        return getattr(response, "text", "")[:2000]
 
 JQL_SYSTEM_PROMPT = """
 You convert natural-language Jira requests into strict JSON for a read-only Jira client.
@@ -50,9 +60,17 @@ class JqlGenerationService:
 
     def generate(self, query: str, screenshot_requested: bool = False) -> JqlGenerationResult:
         normalized_query = query.strip()
+        logger.info(
+            "jql_generation_started",
+            llm_provider=self.settings.llm_provider,
+            llm_model=self.settings.llm_model,
+            screenshot_requested=screenshot_requested,
+            query=normalized_query,
+        )
         match = ISSUE_KEY_PATTERN.search(normalized_query.upper())
         if match:
             issue_key = match.group(1)
+            logger.info("jql_issue_key_detected", issue_key=issue_key)
             return JqlGenerationResult(
                 intent="get_issue",
                 jql=f'key = "{issue_key}"',
@@ -102,16 +120,42 @@ class JqlGenerationService:
                 },
             ],
         }
+        logger.info(
+            "llm_request_started",
+            llm_base_url=base_url,
+            llm_model=self.settings.llm_model,
+        )
+        logger.debug(
+            "llm_request_prepared",
+            llm_base_url=base_url,
+            llm_request_body=sanitize_for_logging(payload),
+        )
 
         try:
+            started_at = time.perf_counter()
             with httpx.Client(timeout=self.settings.llm_timeout_seconds) as client:
                 response = client.post(
                     f"{base_url.rstrip('/')}/chat/completions",
                     headers=headers,
                     json=payload,
                 )
+            duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+            logger.info(
+                "llm_response_received",
+                llm_status_code=getattr(response, "status_code", None),
+                duration_ms=duration_ms,
+            )
+            logger.debug(
+                "llm_response_body",
+                llm_response_body=sanitize_for_logging(_safe_response_body(response)),
+            )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "llm_http_status_error",
+                llm_status_code=exc.response.status_code,
+                llm_response_text=exc.response.text[:2000],
+            )
             fallback_message = self._fallback_message_for_status(exc)
             if fallback_message:
                 return self._generate_heuristic_with_reason(
@@ -121,6 +165,7 @@ class JqlGenerationService:
                 )
             raise JqlGenerationError(self._friendly_status_error(exc)) from exc
         except httpx.HTTPError as exc:
+            logger.error("llm_request_transport_error", error=str(exc))
             if self.settings.llm_fallback_to_heuristic:
                 return self._generate_heuristic_with_reason(
                     query,
@@ -134,6 +179,7 @@ class JqlGenerationService:
         try:
             parsed = json.loads(content)
         except json.JSONDecodeError as exc:
+            logger.error("llm_invalid_json_response", llm_raw_content=content)
             raise JqlGenerationError("LLM returned invalid JSON.") from exc
 
         parsed["screenshot_requested"] = screenshot_requested
@@ -142,6 +188,11 @@ class JqlGenerationService:
         try:
             result = JqlGenerationResult.model_validate(parsed)
         except ValidationError as exc:
+            logger.error(
+                "llm_schema_validation_failed",
+                llm_parsed_output=sanitize_for_logging(parsed),
+                error=str(exc),
+            )
             raise JqlGenerationError(
                 f"LLM output did not match the expected schema: {exc}"
             ) from exc
@@ -149,6 +200,11 @@ class JqlGenerationService:
         try:
             self._validate_result(result, query)
         except JqlGenerationError as exc:
+            logger.warning(
+                "llm_output_validation_failed",
+                llm_result=sanitize_for_logging(result.model_dump(mode="json")),
+                error=str(exc),
+            )
             if self.settings.llm_fallback_to_heuristic:
                 return self._generate_heuristic_with_reason(
                     query,
@@ -156,6 +212,10 @@ class JqlGenerationService:
                     f"{exc} Falling back to heuristic JQL generation.",
                 )
             raise
+        logger.info(
+            "jql_generation_completed",
+            result=sanitize_for_logging(result.model_dump(mode="json")),
+        )
         return result
 
     def _extract_message_content(self, payload: dict[str, Any]) -> str:
@@ -262,6 +322,11 @@ class JqlGenerationService:
         result = self._generate_heuristic(normalized_query, screenshot_requested)
         result.explanation = f"{reason} {result.explanation}"
         result.model_name = f"{self.settings.llm_model}:heuristic-fallback"
+        logger.warning(
+            "jql_generation_fell_back_to_heuristic",
+            reason=reason,
+            fallback_result=sanitize_for_logging(result.model_dump(mode="json")),
+        )
         return result
 
     def _generate_heuristic(
@@ -324,7 +389,7 @@ class JqlGenerationService:
         elif "ORDER BY" not in " ".join(fragments):
             fragments.append("ORDER BY updated DESC")
 
-        return JqlGenerationResult(
+        result = JqlGenerationResult(
             intent="search_issues",
             jql=" AND ".join(fragments),
             explanation=" ".join(explanation_parts),
@@ -332,6 +397,11 @@ class JqlGenerationService:
             screenshot_requested=screenshot_requested,
             model_name=self.settings.llm_model,
         )
+        logger.info(
+            "heuristic_jql_generated",
+            result=sanitize_for_logging(result.model_dump(mode="json")),
+        )
+        return result
 
     def _extract_keyword_search_term(self, query: str) -> str:
         cleaned = query

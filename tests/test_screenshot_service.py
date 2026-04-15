@@ -38,6 +38,10 @@ def test_screenshot_service_skips_without_storage_state(tmp_path: Path) -> None:
 def test_screenshot_service_captures_list_and_issue_pages(tmp_path: Path, monkeypatch) -> None:
     storage_state = tmp_path / "storage-state.json"
     storage_state.write_text("{}", encoding="utf-8")
+    helper_script = tmp_path / "scripts" / "capture_jira_screenshots.py"
+    helper_script.parent.mkdir(parents=True, exist_ok=True)
+    helper_script.write_text("# fake helper", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
 
     def fake_run(args, capture_output, text, check):
         output_dir = Path(args[args.index("--output-dir") + 1])
@@ -103,6 +107,7 @@ def test_screenshot_service_captures_list_and_issue_pages(tmp_path: Path, monkey
     assert (tmp_path / "screenshots" / "issue-list.png").exists()
     assert (tmp_path / "screenshots" / "ABC-1.png").exists()
     assert all(item["url"].startswith("https://example.atlassian.net") for item in result.metadata)
+    assert "capture_jira_screenshots.py" in str(helper_script)
 
 
 def json_dumps(payload: dict[str, object]) -> str:

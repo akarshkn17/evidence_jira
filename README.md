@@ -145,6 +145,35 @@ The current implementation writes:
 
 If `GCS_EVIDENCE_BUCKET` is configured and Google credentials are available, the same directory is uploaded to GCS.
 
+## Local Docker smoke test
+
+Build and run both services locally with Docker Compose:
+
+```bash
+docker compose up --build -d
+```
+
+Then verify:
+
+```bash
+curl http://localhost:8080/healthz
+curl http://localhost:8501/
+```
+
+Important notes for container testing:
+
+- keep `MCP_SERVER_URL` in `.env` generic; Docker Compose overrides it to `http://jira-mcp-server:8080` for the client container
+- artifacts are written to `.artifacts/` on the host through a bind mount
+- screenshots work in the client image because Playwright and Chromium are installed there
+- if `PLAYWRIGHT_STORAGE_STATE_PATH` is set in `.env`, Docker Compose mounts that host file into the client container and rewrites the in-container path automatically
+- GCS uploads from inside Docker still need credentials available inside the container; local host ADC does not automatically appear inside the container
+
+Stop the stack with:
+
+```bash
+docker compose down
+```
+
 ## Documentation
 
 - Current implementation architecture: [docs/architecture.md](docs/architecture.md)

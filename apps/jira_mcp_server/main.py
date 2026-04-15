@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from apps.jira_mcp_server.jira import JiraClient, JiraClientError
 from apps.jira_mcp_server.tools import GetIssueInput, ListProjectIssuesInput, SearchIssuesInput
@@ -13,6 +13,10 @@ app = FastAPI(title="Jira MCP Server", version="0.1.0")
 jira_client = JiraClient(settings)
 
 
+def _request_id(request: Request, fallback: str) -> str:
+    return request.headers.get("X-Request-ID", fallback)
+
+
 @app.get("/healthz")
 def healthz() -> dict[str, str]:
     return {"status": "ok"}
@@ -24,12 +28,14 @@ def readyz() -> dict[str, str]:
 
 
 @app.post("/mcp/tool/health_check", response_model=JiraEnvelope)
-def health_check() -> JiraEnvelope:
+def health_check(request: Request) -> JiraEnvelope:
+    request_id = _request_id(request, "server-health-check")
+    logger.info("mcp_tool_invoked", tool_name="health_check", request_id=request_id)
     result = jira_client.health_check()
     status = "success" if result.get("jira_reachable") else "partial"
     return JiraEnvelope(
         status=status,
-        request_id="server-health-check",
+        request_id=request_id,
         tool_name="health_check",
         data=result,
         meta={"service": "jira-mcp-server", "environment": settings.app_env},
@@ -37,21 +43,27 @@ def health_check() -> JiraEnvelope:
 
 
 @app.post("/mcp/tool/get_current_user_visibility", response_model=JiraEnvelope)
-def get_current_user_visibility() -> JiraEnvelope:
+def get_current_user_visibility(request: Request) -> JiraEnvelope:
+    request_id = _request_id(request, "server-visibility-check")
+    logger.info(
+        "mcp_tool_invoked",
+        tool_name="get_current_user_visibility",
+        request_id=request_id,
+    )
     try:
         data = jira_client.get_current_user_visibility()
         return JiraEnvelope(
             status="success",
-            request_id="server-visibility-check",
+            request_id=request_id,
             tool_name="get_current_user_visibility",
             data=data,
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
         )
     except JiraClientError as exc:
-        logger.warning("jira_current_user_failed", error=str(exc))
+        logger.warning("jira_current_user_failed", request_id=request_id, error=str(exc))
         return JiraEnvelope(
             status="failed",
-            request_id="server-visibility-check",
+            request_id=request_id,
             tool_name="get_current_user_visibility",
             data={},
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
@@ -60,12 +72,19 @@ def get_current_user_visibility() -> JiraEnvelope:
 
 
 @app.post("/mcp/tool/get_issue", response_model=JiraEnvelope)
-def get_issue(payload: GetIssueInput) -> JiraEnvelope:
+def get_issue(payload: GetIssueInput, request: Request) -> JiraEnvelope:
+    request_id = _request_id(request, "server-get-issue")
+    logger.info(
+        "mcp_tool_invoked",
+        tool_name="get_issue",
+        request_id=request_id,
+        issue_key_or_id=payload.issue_key_or_id,
+    )
     try:
         data = jira_client.get_issue(payload.issue_key_or_id, payload.fields or None)
         return JiraEnvelope(
             status="success",
-            request_id="server-get-issue",
+            request_id=request_id,
             tool_name="get_issue",
             data=data,
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
@@ -73,12 +92,13 @@ def get_issue(payload: GetIssueInput) -> JiraEnvelope:
     except JiraClientError as exc:
         logger.warning(
             "jira_get_issue_failed",
+            request_id=request_id,
             issue_key_or_id=payload.issue_key_or_id,
             error=str(exc),
         )
         return JiraEnvelope(
             status="failed",
-            request_id="server-get-issue",
+            request_id=request_id,
             tool_name="get_issue",
             data={},
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
@@ -87,7 +107,14 @@ def get_issue(payload: GetIssueInput) -> JiraEnvelope:
 
 
 @app.post("/mcp/tool/search_issues", response_model=JiraEnvelope)
-def search_issues(payload: SearchIssuesInput) -> JiraEnvelope:
+def search_issues(payload: SearchIssuesInput, request: Request) -> JiraEnvelope:
+    request_id = _request_id(request, "server-search-issues")
+    logger.info(
+        "mcp_tool_invoked",
+        tool_name="search_issues",
+        request_id=request_id,
+        jql=payload.jql,
+    )
     try:
         data = jira_client.search_issues(
             jql=payload.jql,
@@ -97,16 +124,21 @@ def search_issues(payload: SearchIssuesInput) -> JiraEnvelope:
         )
         return JiraEnvelope(
             status="success",
-            request_id="server-search-issues",
+            request_id=request_id,
             tool_name="search_issues",
             data=data,
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
         )
     except JiraClientError as exc:
-        logger.warning("jira_search_failed", jql=payload.jql, error=str(exc))
+        logger.warning(
+            "jira_search_failed",
+            request_id=request_id,
+            jql=payload.jql,
+            error=str(exc),
+        )
         return JiraEnvelope(
             status="failed",
-            request_id="server-search-issues",
+            request_id=request_id,
             tool_name="search_issues",
             data={},
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
@@ -115,21 +147,33 @@ def search_issues(payload: SearchIssuesInput) -> JiraEnvelope:
 
 
 @app.post("/mcp/tool/list_project_issues", response_model=JiraEnvelope)
-def list_project_issues(payload: ListProjectIssuesInput) -> JiraEnvelope:
+def list_project_issues(payload: ListProjectIssuesInput, request: Request) -> JiraEnvelope:
+    request_id = _request_id(request, "server-list-project-issues")
+    logger.info(
+        "mcp_tool_invoked",
+        tool_name="list_project_issues",
+        request_id=request_id,
+        project_key=payload.project_key,
+    )
     try:
         data = jira_client.list_project_issues(payload.project_key, payload.max_results)
         return JiraEnvelope(
             status="success",
-            request_id="server-list-project-issues",
+            request_id=request_id,
             tool_name="list_project_issues",
             data=data,
             meta={"service": "jira-mcp-server", "environment": settings.app_env},
         )
     except JiraClientError as exc:
-        logger.warning("jira_list_project_failed", project_key=payload.project_key, error=str(exc))
+        logger.warning(
+            "jira_list_project_failed",
+            request_id=request_id,
+            project_key=payload.project_key,
+            error=str(exc),
+        )
         return JiraEnvelope(
             status="failed",
-            request_id="server-list-project-issues",
+            request_id=request_id,
             tool_name="list_project_issues",
             data={},
             meta={"service": "jira-mcp-server", "environment": settings.app_env},

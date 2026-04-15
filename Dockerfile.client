@@ -8,8 +8,14 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY apps ./apps
 COPY packages ./packages
+COPY scripts ./scripts
 
-RUN pip install --no-cache-dir uv && uv pip install --system .
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv \
+    && uv pip install --system ".[screenshots]" \
+    && python -m playwright install --with-deps chromium
 
 EXPOSE 8501
 

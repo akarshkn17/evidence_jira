@@ -8,6 +8,7 @@ from typing import Any
 
 from packages.shared.config import AppSettings
 from packages.shared.gcs import GcsArtifactUploader
+from packages.shared.logging import get_logger
 from packages.shared.models import (
     ArtifactRecord,
     EvidenceBundle,
@@ -15,6 +16,8 @@ from packages.shared.models import (
     JqlGenerationResult,
     RequestContext,
 )
+
+logger = get_logger("jira_client_app.evidence")
 
 
 class EvidenceService:
@@ -37,6 +40,12 @@ class EvidenceService:
         bundle_dir.mkdir(parents=True, exist_ok=True)
         bundle_status = tool_response.status
         bundle_errors = [error.message for error in tool_response.errors]
+        logger.info(
+            "evidence_bundle_build_started",
+            request_id=context.request_id,
+            bundle_dir=str(bundle_dir),
+            tool_name=tool_response.tool_name,
+        )
 
         request_json = {
             "request_id": context.request_id,
@@ -100,6 +109,11 @@ class EvidenceService:
         gcs_prefix = None
         if self.settings.gcs_evidence_bucket:
             try:
+                logger.info(
+                    "gcs_upload_started",
+                    request_id=context.request_id,
+                    bucket_name=self.settings.gcs_evidence_bucket,
+                )
                 uploader = GcsArtifactUploader(
                     self.settings.gcs_evidence_bucket,
                     project_id=self.settings.gcp_project_id or None,
@@ -115,11 +129,29 @@ class EvidenceService:
                         (path for path in uploaded_paths if path.endswith(artifact.relative_path)),
                         None,
                     )
+                logger.info(
+                    "gcs_upload_completed",
+                    request_id=context.request_id,
+                    gcs_prefix=gcs_prefix,
+                    uploaded_count=len(uploaded_paths),
+                )
             except Exception as exc:
                 bundle_errors.append(f"GCS upload failed: {exc}")
+                logger.warning(
+                    "gcs_upload_failed",
+                    request_id=context.request_id,
+                    error=str(exc),
+                )
                 if bundle_status == "success":
                     bundle_status = "partial"
 
+        logger.info(
+            "evidence_bundle_build_completed",
+            request_id=context.request_id,
+            status=bundle_status,
+            artifact_count=len(artifacts),
+            gcs_prefix=gcs_prefix,
+        )
         return EvidenceBundle(
             request_id=context.request_id,
             created_at=context.created_at,

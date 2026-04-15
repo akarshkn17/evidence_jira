@@ -104,6 +104,45 @@ The app will:
 5. write the evidence bundle
 6. show the response envelope and artifact locations
 
+## Local Docker workflow
+
+Build and start both services:
+
+```bash
+docker compose up --build -d
+```
+
+Check container health:
+
+```bash
+curl http://localhost:8080/healthz
+curl http://localhost:8501/
+```
+
+The Docker Compose setup overrides the client container MCP target to:
+
+```text
+http://jira-mcp-server:8080
+```
+
+so the Streamlit container talks to the MCP container over the Compose network instead of trying to call itself on `localhost`.
+
+Artifacts are bind-mounted to the host at:
+
+```text
+.artifacts/
+```
+
+If `PLAYWRIGHT_STORAGE_STATE_PATH` is set in your local `.env`, Docker Compose mounts that file into the client container and rewrites the in-container path automatically for screenshot capture.
+
+GCS uploads from inside Docker require credentials inside the container environment. If you only authenticated on the host, the client container will not automatically inherit those credentials.
+
+Stop the stack with:
+
+```bash
+docker compose down
+```
+
 ## How NL-to-JQL works now
 
 The current implementation supports two modes:

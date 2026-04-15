@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
 
 from packages.shared.config import AppSettings
+from packages.shared.logging import get_logger, sanitize_for_logging
+
+logger = get_logger("jira_mcp_server.jira_client")
 
 
 class JiraClientError(RuntimeError):
@@ -55,8 +59,16 @@ class JiraClient:
             }
 
     def get_current_user_visibility(self) -> dict[str, Any]:
+        logger.info("jira_request_started", operation="get_current_user_visibility")
+        started_at = time.perf_counter()
         with self._client() as client:
             response = client.get("/rest/api/3/myself")
+        logger.info(
+            "jira_response_received",
+            operation="get_current_user_visibility",
+            status_code=response.status_code,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+        )
         self._raise_for_status(response, "get_current_user_visibility")
         payload = response.json()
         return {
@@ -72,8 +84,27 @@ class JiraClient:
         params: dict[str, Any] = {}
         if fields:
             params["fields"] = ",".join(fields)
+        logger.info(
+            "jira_request_started",
+            operation="get_issue",
+            issue_key_or_id=issue_key_or_id,
+        )
+        logger.debug(
+            "jira_request_params",
+            operation="get_issue",
+            issue_key_or_id=issue_key_or_id,
+            params=sanitize_for_logging(params),
+        )
+        started_at = time.perf_counter()
         with self._client() as client:
             response = client.get(f"/rest/api/3/issue/{issue_key_or_id}", params=params)
+        logger.info(
+            "jira_response_received",
+            operation="get_issue",
+            issue_key_or_id=issue_key_or_id,
+            status_code=response.status_code,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+        )
         self._raise_for_status(response, "get_issue")
         payload = response.json()
         return {
@@ -107,8 +138,24 @@ class JiraClient:
             "fieldsByKeys": False,
         }
         payload["fields"] = fields if fields else ["*all"]
+        logger.info(
+            "jira_request_started",
+            operation="search_issues",
+        )
+        logger.debug(
+            "jira_request_body",
+            operation="search_issues",
+            request_body=sanitize_for_logging(payload),
+        )
+        started_at = time.perf_counter()
         with self._client() as client:
             response = client.post("/rest/api/3/search/jql", json=payload)
+        logger.info(
+            "jira_response_received",
+            operation="search_issues",
+            status_code=response.status_code,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+        )
         self._raise_for_status(response, "search_issues")
         data = response.json()
         issues = [
@@ -145,4 +192,10 @@ class JiraClient:
         if response.is_success:
             return
         detail = response.text[:500]
+        logger.warning(
+            "jira_request_failed",
+            operation=operation,
+            status_code=response.status_code,
+            response_text=detail,
+        )
         raise JiraClientError(f"{operation} failed with status {response.status_code}: {detail}")

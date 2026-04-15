@@ -9,7 +9,10 @@ from typing import Any
 from urllib.parse import quote
 
 from packages.shared.config import AppSettings
+from packages.shared.logging import get_logger
 from packages.shared.models import JiraEnvelope, JqlGenerationResult
+
+logger = get_logger("jira_client_app.screenshot")
 
 
 @dataclass
@@ -30,13 +33,16 @@ class ScreenshotService:
         jql_result: JqlGenerationResult,
         tool_response: JiraEnvelope,
     ) -> ScreenshotCaptureResult:
+        logger.info("screenshot_capture_started")
         if not self.settings.enable_screenshots:
+            logger.info("screenshot_capture_skipped", reason="disabled")
             return ScreenshotCaptureResult(
                 status="skipped",
                 warnings=["Screenshot capture is disabled by configuration."],
             )
 
         if not self.settings.playwright_storage_state_path:
+            logger.info("screenshot_capture_skipped", reason="missing_storage_state_path")
             return ScreenshotCaptureResult(
                 status="skipped",
                 warnings=["PLAYWRIGHT_STORAGE_STATE_PATH is not configured."],
@@ -44,6 +50,11 @@ class ScreenshotService:
 
         storage_state_path = Path(self.settings.playwright_storage_state_path)
         if not storage_state_path.exists():
+            logger.warning(
+                "screenshot_capture_skipped",
+                reason="storage_state_not_found",
+                storage_state_path=str(storage_state_path),
+            )
             return ScreenshotCaptureResult(
                 status="skipped",
                 warnings=[
@@ -60,17 +71,19 @@ class ScreenshotService:
 
         targets = self._build_targets(jql_result, tool_response)
         if not targets:
+            logger.info("screenshot_capture_skipped", reason="no_targets")
             return ScreenshotCaptureResult(
                 status="skipped",
                 warnings=["No screenshot targets were available for this request."],
             )
 
-        helper_script = (
-            Path(__file__).resolve().parents[3]
-            / "scripts"
-            / "capture_jira_screenshots.py"
-        )
+        helper_script = self._resolve_helper_script()
         if not helper_script.exists():
+            logger.warning(
+                "screenshot_capture_failed",
+                reason="helper_script_not_found",
+                helper_script=str(helper_script),
+            )
             return ScreenshotCaptureResult(
                 status="failed",
                 warnings=[f"Screenshot helper script was not found: {helper_script}"],
@@ -102,6 +115,7 @@ class ScreenshotService:
             )
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"Screenshot helper execution failed: {exc}")
+            logger.error("screenshot_helper_execution_failed", error=str(exc))
             return ScreenshotCaptureResult(
                 status="failed",
                 files=files,
@@ -114,6 +128,11 @@ class ScreenshotService:
             stdout = completed.stdout.strip()
             detail = stderr or stdout or "unknown error"
             warnings.append(f"Screenshot capture failed: {detail}")
+            logger.warning(
+                "screenshot_capture_failed",
+                helper_stdout=stdout,
+                helper_stderr=stderr,
+            )
             return ScreenshotCaptureResult(
                 status="failed",
                 files=files,
@@ -131,6 +150,7 @@ class ScreenshotService:
 
         metadata = payload.get("metadata", [])
         files = [Path(item["local_path"]) for item in metadata if item.get("local_path")]
+        logger.info("screenshot_capture_completed", screenshot_count=len(files))
 
         return ScreenshotCaptureResult(
             status="completed",
@@ -138,6 +158,19 @@ class ScreenshotService:
             metadata=metadata,
             warnings=warnings,
         )
+
+    def _resolve_helper_script(self) -> Path:
+        candidates = [
+            Path.cwd() / "scripts" / "capture_jira_screenshots.py",
+            Path("/app/scripts/capture_jira_screenshots.py"),
+            Path(__file__).resolve().parents[3] / "scripts" / "capture_jira_screenshots.py",
+        ]
+
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+
+        return candidates[0]
 
     def _build_targets(
         self,

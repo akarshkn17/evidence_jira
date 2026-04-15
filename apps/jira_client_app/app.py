@@ -13,11 +13,17 @@ from apps.jira_client_app.services import (
     McpServerClient,
 )
 from packages.shared.config import get_settings
-from packages.shared.logging import configure_logging
+from packages.shared.logging import (
+    bind_log_context,
+    clear_log_context,
+    configure_logging,
+    get_logger,
+)
 from packages.shared.models import RequestContext
 
 settings = get_settings()
-configure_logging(settings.log_level)
+configure_logging(settings.log_level, pretty=True)
+logger = get_logger("jira_client_app.app")
 jql_service = JqlGenerationService(settings)
 mcp_client = McpServerClient(settings)
 evidence_service = EvidenceService(settings)
@@ -139,9 +145,21 @@ want_screenshot = st.checkbox(
 
 if st.button("Run query", type="primary", disabled=not query.strip()):
     context = RequestContext(environment=settings.app_env, screenshot_requested=want_screenshot)
+    clear_log_context()
+    bind_log_context(
+        request_id=context.request_id,
+        environment=context.environment,
+        service_name="jira-client-app",
+    )
+    logger.info(
+        "jira_client_query_received",
+        query=query.strip(),
+        screenshot_requested=want_screenshot,
+    )
     try:
         plan = jql_service.generate(query, screenshot_requested=want_screenshot)
     except JqlGenerationError as exc:
+        logger.error("jql_generation_failed", error=str(exc))
         st.error(f"Failed to generate JQL from the configured LLM path: {exc}")
         st.stop()
 
@@ -160,14 +178,26 @@ if st.button("Run query", type="primary", disabled=not query.strip()):
         tool_payload = {"jql": plan.jql, "fields": [], "max_results": settings.jira_max_results}
 
     try:
-        response = mcp_client.call_tool(tool_name, tool_payload)
+        response = mcp_client.call_tool(tool_name, tool_payload, request_id=context.request_id)
     except httpx.HTTPError as exc:
+        logger.error("mcp_tool_call_failed", tool_name=tool_name, error=str(exc))
         st.error(f"Failed to reach the Jira MCP server: {exc}")
     else:
+        logger.info(
+            "mcp_tool_call_completed",
+            tool_name=tool_name,
+            response_status=response.status,
+        )
         bundle_dir = evidence_service.get_bundle_dir(context)
         screenshot_result = None
         if want_screenshot:
             screenshot_result = screenshot_service.capture(bundle_dir, plan, response)
+            logger.info(
+                "screenshot_capture_result",
+                status=screenshot_result.status,
+                warning_count=len(screenshot_result.warnings),
+                file_count=len(screenshot_result.files),
+            )
             for warning in screenshot_result.warnings:
                 st.warning(warning)
 
@@ -186,6 +216,12 @@ if st.button("Run query", type="primary", disabled=not query.strip()):
                 "screenshot_metadata": screenshot_result.metadata if screenshot_result else [],
                 "screenshot_warnings": screenshot_result.warnings if screenshot_result else [],
             },
+        )
+        logger.info(
+            "jira_client_request_completed",
+            bundle_status=bundle.status,
+            gcs_prefix=bundle.gcs_prefix,
+            artifact_count=len(bundle.artifacts),
         )
 
         st.subheader("Result summary")
