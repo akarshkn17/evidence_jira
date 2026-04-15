@@ -91,6 +91,20 @@ LLM_API_BASE_URL=https://your-internal-llm-host/v1
 LLM_API_TOKEN=your-internal-token
 ```
 
+## Terraform config safety
+
+Keep real Terraform environment values out of Git.
+
+Use the tracked example only as a template:
+
+```bash
+cp infra/terraform/environments/dev/terraform.tfvars.example infra/terraform/environments/dev/terraform.tfvars
+```
+
+Then edit the local `terraform.tfvars` with your real `project_id`, bucket name, and image paths.
+
+The repo now ignores `*.tfvars` and `*.tfvars.json` by default, while still tracking `*.tfvars.example`.
+
 ### 3. Start the Jira MCP server
 
 ```bash

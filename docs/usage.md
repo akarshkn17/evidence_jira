@@ -51,6 +51,20 @@ GCS_EVIDENCE_BUCKET=your-bucket-name
 GCP_PROJECT_ID=your-project-id
 ```
 
+## Terraform environment config
+
+Do not put real project IDs, bucket names, or image references into the tracked example files.
+
+Use the committed example as a starting point:
+
+```bash
+cp infra/terraform/environments/dev/terraform.tfvars.example infra/terraform/environments/dev/terraform.tfvars
+```
+
+Then fill in your real values only in the local `terraform.tfvars` file.
+
+The repo ignores `*.tfvars` by default, so your environment-specific Terraform values stay local unless you explicitly override that behavior.
+
 ## Install dependencies
 
 ```bash

@@ -8,6 +8,9 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
 *.tfstate
 *.tfstate.*
 crash.log
