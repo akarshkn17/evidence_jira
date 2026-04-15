@@ -4,11 +4,12 @@ from google.cloud import storage
 
 
 class GcsArtifactUploader:
-    def __init__(self, bucket_name: str):
+    def __init__(self, bucket_name: str, project_id: str | None = None):
         self.bucket_name = bucket_name
+        self.project_id = project_id
 
     def upload_directory(self, source_dir: Path, prefix: str) -> list[str]:
-        client = storage.Client()
+        client = storage.Client(project=self.project_id or None)
         bucket = client.bucket(self.bucket_name)
         uploaded_paths: list[str] = []
         for file_path in sorted(source_dir.rglob("*")):

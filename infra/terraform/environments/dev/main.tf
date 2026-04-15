@@ -45,3 +45,9 @@ module "jira_client_service" {
     GCS_EVIDENCE_BUCKET = module.artifact_bucket.name
   }
 }
+
+resource "google_storage_bucket_iam_member" "jira_client_artifact_writer" {
+  bucket = module.artifact_bucket.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${module.jira_client_service_account.email}"
+}

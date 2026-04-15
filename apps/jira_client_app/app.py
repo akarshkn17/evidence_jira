@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import streamlit as st
 
@@ -20,6 +22,96 @@ jql_service = JqlGenerationService(settings)
 mcp_client = McpServerClient(settings)
 evidence_service = EvidenceService(settings)
 screenshot_service = ScreenshotService(settings)
+
+
+def _stringify_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        if "displayName" in value:
+            return str(value["displayName"])
+        if "name" in value:
+            return str(value["name"])
+        if "value" in value:
+            return str(value["value"])
+        if "key" in value:
+            return str(value["key"])
+        return str(value)
+    if isinstance(value, list):
+        return ", ".join(_stringify_value(item) for item in value if item is not None)
+    return str(value)
+
+
+def _build_issue_table_rows(issues: list[dict[str, Any]]) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for issue in issues:
+        fields = issue.get("fields", {})
+        rows.append(
+            {
+                "Key": _stringify_value(issue.get("key")),
+                "Summary": _stringify_value(fields.get("summary")),
+                "Status": _stringify_value(fields.get("status")),
+                "Priority": _stringify_value(fields.get("priority")),
+                "Assignee": _stringify_value(fields.get("assignee")),
+                "Reporter": _stringify_value(fields.get("reporter")),
+                "Project": _stringify_value(fields.get("project")),
+                "Issue Type": _stringify_value(fields.get("issuetype")),
+                "Created": _stringify_value(fields.get("created")),
+                "Updated": _stringify_value(fields.get("updated")),
+            }
+        )
+    return rows
+
+
+def _build_issue_detail_rows(issue: dict[str, Any]) -> list[dict[str, str]]:
+    fields = issue.get("fields", {})
+    detail_keys = [
+        ("Key", issue.get("key")),
+        ("Summary", fields.get("summary")),
+        ("Status", fields.get("status")),
+        ("Priority", fields.get("priority")),
+        ("Assignee", fields.get("assignee")),
+        ("Reporter", fields.get("reporter")),
+        ("Project", fields.get("project")),
+        ("Issue Type", fields.get("issuetype")),
+        ("Created", fields.get("created")),
+        ("Updated", fields.get("updated")),
+        ("Description", fields.get("description")),
+        ("Labels", fields.get("labels")),
+    ]
+    return [
+        {"Field": name, "Value": _stringify_value(value)}
+        for name, value in detail_keys
+        if _stringify_value(value)
+    ]
+
+
+def _render_result_data(response_data: dict[str, Any]) -> None:
+    issues = response_data.get("issues", [])
+    issue = response_data.get("issue")
+
+    if issues:
+        st.write(f"Returned `{len(issues)}` issue(s).")
+        st.dataframe(
+            _build_issue_table_rows(issues),
+            use_container_width=True,
+            height=420,
+        )
+        with st.expander("Raw response JSON"):
+            st.json(response_data)
+        return
+
+    if issue:
+        st.dataframe(
+            _build_issue_detail_rows(issue),
+            use_container_width=True,
+            height=420,
+        )
+        with st.expander("Raw response JSON"):
+            st.json(response_data)
+        return
+
+    st.json(response_data)
 
 st.set_page_config(page_title="Jira Evidence Hub", layout="wide")
 st.title("Jira Evidence Hub")
@@ -97,7 +189,14 @@ if st.button("Run query", type="primary", disabled=not query.strip()):
         )
 
         st.subheader("Result summary")
-        st.json(response.model_dump(mode="json"))
+        st.write(f"Tool: `{response.tool_name}`")
+        st.write(f"Status: `{response.status}`")
+        _render_result_data(response.data)
+        if response.errors:
+            with st.expander("Response errors"):
+                st.json([error.model_dump(mode="json") for error in response.errors])
+        with st.expander("Response metadata"):
+            st.json(response.meta)
 
         st.subheader("Evidence bundle")
         st.write(f"Local artifact directory: `{bundle.local_directory}`")

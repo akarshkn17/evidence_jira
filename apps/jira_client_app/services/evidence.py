@@ -35,6 +35,8 @@ class EvidenceService:
         timestamp = context.created_at.astimezone(UTC)
         bundle_dir = bundle_dir or self.get_bundle_dir(context)
         bundle_dir.mkdir(parents=True, exist_ok=True)
+        bundle_status = tool_response.status
+        bundle_errors = [error.message for error in tool_response.errors]
 
         request_json = {
             "request_id": context.request_id,
@@ -97,27 +99,35 @@ class EvidenceService:
 
         gcs_prefix = None
         if self.settings.gcs_evidence_bucket:
-            uploader = GcsArtifactUploader(self.settings.gcs_evidence_bucket)
-            prefix = (
-                f"evidence/{context.environment}/{timestamp.strftime('%Y')}/"
-                f"{timestamp.strftime('%m')}/{timestamp.strftime('%d')}/{context.request_id}"
-            )
-            uploaded_paths = uploader.upload_directory(bundle_dir, prefix)
-            gcs_prefix = f"gs://{self.settings.gcs_evidence_bucket}/{prefix}/"
-            for artifact in artifacts:
-                artifact.gcs_path = next(
-                    (path for path in uploaded_paths if path.endswith(artifact.relative_path)),
-                    None,
+            try:
+                uploader = GcsArtifactUploader(
+                    self.settings.gcs_evidence_bucket,
+                    project_id=self.settings.gcp_project_id or None,
                 )
+                prefix = (
+                    f"evidence/{context.environment}/{timestamp.strftime('%Y')}/"
+                    f"{timestamp.strftime('%m')}/{timestamp.strftime('%d')}/{context.request_id}"
+                )
+                uploaded_paths = uploader.upload_directory(bundle_dir, prefix)
+                gcs_prefix = f"gs://{self.settings.gcs_evidence_bucket}/{prefix}/"
+                for artifact in artifacts:
+                    artifact.gcs_path = next(
+                        (path for path in uploaded_paths if path.endswith(artifact.relative_path)),
+                        None,
+                    )
+            except Exception as exc:
+                bundle_errors.append(f"GCS upload failed: {exc}")
+                if bundle_status == "success":
+                    bundle_status = "partial"
 
         return EvidenceBundle(
             request_id=context.request_id,
             created_at=context.created_at,
-            status=tool_response.status,
+            status=bundle_status,
             gcs_prefix=gcs_prefix,
             local_directory=str(bundle_dir.resolve()),
             artifacts=artifacts,
-            errors=[error.message for error in tool_response.errors],
+            errors=bundle_errors,
         )
 
     def get_bundle_dir(self, context: RequestContext) -> Path:

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from apps.jira_client_app.services.evidence import EvidenceService
 from packages.shared.config import AppSettings
 from packages.shared.models import JiraEnvelope, JqlGenerationResult, RequestContext
@@ -106,3 +108,54 @@ def test_evidence_service_writes_single_issue_detail_exports(tmp_path: Path) -> 
     assert "fields.summary" in issue_csv_text
     assert "fields.priority.name" in issue_csv_text
     assert "customfield_10010" in issue_csv_text
+
+
+def test_evidence_service_marks_bundle_partial_when_gcs_upload_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    class FailingUploader:
+        def __init__(self, bucket_name: str, project_id: str | None = None):
+            self.bucket_name = bucket_name
+            self.project_id = project_id
+
+        def upload_directory(self, source_dir: Path, prefix: str) -> list[str]:
+            raise RuntimeError("missing ADC")
+
+    settings = AppSettings(
+        ARTIFACT_ROOT=str(tmp_path),
+        GCS_EVIDENCE_BUCKET="demo-bucket",
+        GCP_PROJECT_ID="demo-project",
+    )
+    service = EvidenceService(settings)
+    monkeypatch.setattr(
+        "apps.jira_client_app.services.evidence.GcsArtifactUploader",
+        FailingUploader,
+    )
+
+    context = RequestContext(environment="test")
+    plan = JqlGenerationResult(
+        intent="search_issues",
+        jql='project = "ABC"',
+        explanation="Test search",
+        expected_result_type="issue_list",
+    )
+    response = JiraEnvelope(
+        status="success",
+        request_id=context.request_id,
+        tool_name="search_issues",
+        data={"issues": []},
+        meta={},
+    )
+
+    bundle = service.build_bundle(
+        context,
+        "Find project ABC issues",
+        plan,
+        {"jql": plan.jql},
+        response,
+    )
+
+    assert bundle.status == "partial"
+    assert bundle.gcs_prefix is None
+    assert any("GCS upload failed: missing ADC" in error for error in bundle.errors)

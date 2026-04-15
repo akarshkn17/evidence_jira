@@ -1,5 +1,5 @@
-project_id           = "your-gcp-project-id"
+project_id           = "project-61600388-7822-4680-8a1"
 region               = "us-central1"
-artifact_bucket_name = "your-jira-evidence-bucket"
+artifact_bucket_name = "evvidence-collection-jira-mcp"
 jira_mcp_image       = "us-central1-docker.pkg.dev/your-gcp-project/jira-evidence/jira-mcp-server:latest"
 jira_client_image    = "us-central1-docker.pkg.dev/your-gcp-project/jira-evidence/jira-client-app:latest"
